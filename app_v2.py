@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, date
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -17,7 +17,7 @@ import yfinance as yf
 # 5. 區分 MA50 跌破警戒與連續兩日確認離場
 # 6. 0050 大盤濾網真正連動「可新增部位」清單
 # 7. 顯示行情日期、資料新鮮度與個股分析失敗原因
-# 8. 加入可調整的資金保留與新增部位參考配置
+# 8. 側邊欄保留大盤濾網開關；策略二回歸空白預留分頁
 #
 # 注意：
 # - 市值仍以實收資本額 / 10 * 收盤價估算，假設每股面額 10 元。
@@ -45,7 +45,7 @@ st.markdown(
 )
 
 st.title("📈 台股多策略自動追蹤儀表板")
-st.caption("v2｜資料品質檢查、訊號一致性、大盤濾網與資金配置參考")
+st.caption("v2｜資料品質檢查、訊號一致性、大盤濾網與多策略預留架構")
 
 HEADERS = {
     "User-Agent": (
@@ -316,47 +316,9 @@ def analyze_stock_yf(stock_id, market_suffix="TW"):
         return {"_error": f"{ticker}: {exc}"}
 
 
-# ----------------------- 側邊欄：交易紀錄登載 -----------------------
-if "trade_records" not in st.session_state:
-    st.session_state.trade_records = pd.DataFrame(
-        columns=["日期", "買入/賣出", "股票代號", "股票名稱", "成交價格", "成交股數", "成交金額"]
-    )
-
+# ----------------------- 側邊欄：濾網設定 -----------------------
 with st.sidebar:
-    st.header("交易紀錄登載")
-    st.caption("輸入實際成交資訊；送出後會記錄在「策略二：交易紀錄」。")
-
-    with st.form("trade_entry_form", clear_on_submit=True):
-        trade_date = st.date_input("成交日期", value=taipei_today())
-        trade_action = st.selectbox("交易類型", ["買入", "賣出"])
-        trade_symbol = st.text_input("股票代號", placeholder="例如：2330")
-        trade_name = st.text_input("股票名稱（選填）", placeholder="例如：台積電")
-        trade_price = st.number_input("成交價格（元）", min_value=0.0, value=0.0, step=0.5)
-        trade_shares = st.number_input("成交股數", min_value=1, value=1, step=1)
-        submit_trade = st.form_submit_button("新增交易紀錄", use_container_width=True)
-
-    if submit_trade:
-        symbol = trade_symbol.strip().upper()
-        if not symbol:
-            st.error("請輸入股票代號。")
-        elif trade_price <= 0:
-            st.error("成交價格必須大於 0。")
-        else:
-            new_record = {
-                "日期": pd.Timestamp(trade_date).strftime("%Y-%m-%d"),
-                "買入/賣出": trade_action,
-                "股票代號": symbol,
-                "股票名稱": trade_name.strip(),
-                "成交價格": float(trade_price),
-                "成交股數": int(trade_shares),
-                "成交金額": round(float(trade_price) * int(trade_shares), 2),
-            }
-            st.session_state.trade_records = pd.concat(
-                [st.session_state.trade_records, pd.DataFrame([new_record])],
-                ignore_index=True,
-            )
-            st.success(f"已新增 {symbol} {trade_action}紀錄。")
-
+    st.header("濾網設定")
     market_filter_enabled = st.checkbox("啟用 0050 大盤進場濾網", value=True)
 
 
@@ -563,89 +525,7 @@ with strategy_tab1:
         st.warning("本版不會在 API 失敗時自動套用寫死的舊名單，以免把過期名單誤認為即時選股結果。")
 
 with strategy_tab2:
-    st.subheader("交易紀錄與持倉追蹤")
-    st.caption("此處彙整左側登載的買入／賣出紀錄，供後續比對策略訊號與實際交易。")
-
-    records = st.session_state.trade_records.copy()
-    if records.empty:
-        st.info("目前尚無交易紀錄。請從左側輸入成交日期、交易類型、股票代號、價格與股數後新增。")
-    else:
-        records["日期"] = pd.to_datetime(records["日期"], errors="coerce")
-        records = records.sort_values(["日期", "股票代號"], ascending=[False, True]).reset_index(drop=True)
-
-        buy_records = records[records["買入/賣出"] == "買入"]
-        sell_records = records[records["買入/賣出"] == "賣出"]
-        total_buy = float(buy_records["成交金額"].sum())
-        total_sell = float(sell_records["成交金額"].sum())
-
-        metric1, metric2, metric3 = st.columns(3)
-        metric1.metric("交易筆數", f"{len(records)} 筆")
-        metric2.metric("累計買入金額", f"{total_buy:,.0f} 元")
-        metric3.metric("累計賣出金額", f"{total_sell:,.0f} 元")
-
-        st.markdown("**個股交易彙總**")
-        summary_rows = []
-        for symbol, group in records.groupby("股票代號", sort=True):
-            buys = group[group["買入/賣出"] == "買入"]
-            sells = group[group["買入/賣出"] == "賣出"]
-            bought_shares = int(buys["成交股數"].sum())
-            sold_shares = int(sells["成交股數"].sum())
-            buy_amount = float(buys["成交金額"].sum())
-            sell_amount = float(sells["成交金額"].sum())
-            summary_rows.append({
-                "股票代號": symbol,
-                "股票名稱": next((x for x in group["股票名稱"].dropna().astype(str) if x), ""),
-                "累計買入股數": bought_shares,
-                "累計賣出股數": sold_shares,
-                "買入-賣出股數": bought_shares - sold_shares,
-                "買入均價": round(buy_amount / bought_shares, 2) if bought_shares else None,
-                "賣出均價": round(sell_amount / sold_shares, 2) if sold_shares else None,
-                "累計買入金額": round(buy_amount, 2),
-                "累計賣出金額": round(sell_amount, 2),
-            })
-        st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
-
-        st.markdown("**逐筆成交紀錄**")
-        display_records = records.copy()
-        display_records["日期"] = display_records["日期"].dt.strftime("%Y-%m-%d")
-        st.dataframe(display_records, use_container_width=True, hide_index=True)
-
-        csv_data = display_records.to_csv(index=False).encode("utf-8-sig")
-        st.download_button(
-            "下載交易紀錄 CSV 備份",
-            data=csv_data,
-            file_name="trade_records.csv",
-            mime="text/csv",
-        )
-
-        st.markdown("**刪除錯誤紀錄**")
-        delete_options = [
-            f"{idx + 1}. {row['日期']}｜{row['股票代號']}｜{row['買入/賣出']}｜{row['成交價格']}"
-            for idx, row in display_records.iterrows()
-        ]
-        selected_delete = st.selectbox("選擇要刪除的紀錄", ["不刪除"] + delete_options)
-        if st.button("刪除選取紀錄", disabled=(selected_delete == "不刪除")):
-            delete_index = int(selected_delete.split(".", 1)[0]) - 1
-            # display_records 已按日期排序；以原始資料的日期、代號、類型、價格及股數定位。
-            target = display_records.iloc[delete_index]
-            original = st.session_state.trade_records
-            match = (
-                (original["日期"] == target["日期"])
-                & (original["股票代號"] == target["股票代號"])
-                & (original["買入/賣出"] == target["買入/賣出"])
-                & (pd.to_numeric(original["成交價格"], errors="coerce") == float(target["成交價格"]))
-                & (pd.to_numeric(original["成交股數"], errors="coerce") == int(target["成交股數"]))
-            )
-            matched_indices = original.index[match].tolist()
-            if matched_indices:
-                st.session_state.trade_records = original.drop(index=matched_indices[0]).reset_index(drop=True)
-                st.rerun()
-
-    st.caption(
-        "注意：目前紀錄保存在 Streamlit 工作階段記憶體中，重新啟動或重新部署後可能清空；"
-        "請定期下載 CSV 備份。個股彙總僅統計買賣股數與均價，未計入手續費、證交稅，"
-        "也不等同已實現損益或正式庫存帳。"
-    )
+    pass
 
 st.divider()
 st.caption(
