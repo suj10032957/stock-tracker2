@@ -183,9 +183,7 @@ with tab2:
             entry_p = float(h_row.get("進場價") or 0)
             sold_half = bool(h_row.get("已賣出一半", False))
             ticker = f"{code}.TW"
-series = batch_closes.get(ticker)
-if series is None:
-    series = download_batch_closes([ticker]).get(ticker)
+            series = batch_closes.get(ticker)if series is None:series = download_batch_closes([ticker]).get(ticker)
 
             ana = analyze_close_series(ticker, series, max_bias_pct, tp_mode, fixed_tp_pct, dynamic_r_mult)
 
