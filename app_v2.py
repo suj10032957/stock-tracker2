@@ -26,7 +26,7 @@ st.markdown(
 )
 
 st.title("📈 台股多策略自動追蹤儀表板")
-st.caption("v3.2｜保守半凱利部位試算、三種回測模式切換、高速掃描與持倉監控")
+st.caption("v3.2｜保守半凱利部位試算、四種實戰模式切換、高速掃描與持倉監控")
 
 if "holdings_df" not in st.session_state:
     st.session_state["holdings_df"] = pd.DataFrame(
@@ -107,7 +107,6 @@ with st.sidebar:
             tp_mode, fixed_tp_pct, dynamic_r_mult = "fixed", st.slider("獲利達幾 % 先出一半", 8.0, 40.0, 15.0, 1.0), 2.0
         else:
             tp_mode, fixed_tp_pct, dynamic_r_mult = "dynamic", 15.0, st.slider("獲利達幾倍風險 (R)", 1.5, 4.0, 2.0, 0.5)
-
 tab1, tab2, tab3 = st.tabs(
     [
         "📊 策略一：日線長均線順勢（前 10 大產業龍頭）",
@@ -209,7 +208,7 @@ with tab1:
             t_act, t_over, t_warn, t_exit, t_all = st.tabs(
                 ["🟢 可新增部位（含建議股數）", "⚠️ 乖離過大（勿追高）", "🟠 MA50 跌破警戒", "🚨 確認離場", "📋 全部 30 檔總表"]
             )
-                      act_cols = ["產業別", "代號", "名稱", "狀態總覽", "還原收盤", "建議買進股數", "預估投入(元)", "MA50", "距離 MA50 (%)", "出一半目標價", "日期"]
+            act_cols = ["產業別", "代號", "名稱", "狀態總覽", "還原收盤", "建議買進股數", "預估投入(元)", "MA50", "距離 MA50 (%)", "出一半目標價", "日期"]
             over_cols = ["產業別", "代號", "名稱", "狀態總覽", "還原收盤", "MA50", "距離 MA50 (%)", "出一半目標價", "日期"]
             with t_act:
                 st.dataframe(action_df[act_cols], use_container_width=True, hide_index=True)
@@ -222,7 +221,6 @@ with tab1:
             with t_all:
                 all_c = ["產業別", "代號", "名稱", "估算市值(億元)", "狀態總覽", "還原收盤", "距離 MA50 (%)", "MA20", "MA50", "MA200", "MA20趨勢", "日期"]
                 st.dataframe(result_df[all_c].sort_values(["產業別", "估算市值(億元)"], ascending=[True, False]), use_container_width=True, hide_index=True)
-
 with tab2:
     st.subheader("💼 持倉監控與執行面板")
     name_map = get_stock_name_map()
