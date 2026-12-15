@@ -161,18 +161,29 @@ with tab1:
 
 with tab2:
     st.subheader("💼 做法 B 持倉分批停利與移動停損監控")
+    st.caption("輸入「股票代號」與「平均進場價」，系統會自動帶入股票名稱並計算做法 B 停利與防守點。")
+
+    name_map = get_stock_name_map()
+
     edited = st.data_editor(
         st.session_state["holdings_df"],
         num_rows="dynamic",
         use_container_width=True,
+        disabled=["名稱"],
         column_config={
-            "代號": st.column_config.TextColumn("股票代號", required=True),
-            "名稱": st.column_config.TextColumn("股票名稱"),
+            "代號": st.column_config.TextColumn("股票代號", help="輸入 4 碼代號，例如：2330", required=True),
+            "名稱": st.column_config.TextColumn("股票名稱（自動帶入）"),
             "進場價": st.column_config.NumberColumn("平均進場價", min_value=0.1, step=0.5, format="%.2f"),
             "已賣出一半": st.column_config.CheckboxColumn("已執行出 1/2？", default=False),
         },
         key="holdings_editor",
     )
+
+    if not edited.empty:
+        # 根據輸入的代號自動對應股票名稱
+        cleaned_codes = edited["代號"].fillna("").astype(str).str.strip()
+        edited["名稱"] = cleaned_codes.map(lambda c: name_map.get(c, "查無此上市代號" if c else ""))
+
     st.session_state["holdings_df"] = edited
 
     if not edited.empty:
@@ -181,6 +192,8 @@ with tab2:
             code = str(h_row.get("代號", "")).strip()
             if not code or code == "None":
                 continue
+
+            stock_name = h_row.get("名稱", "")
             entry_p = float(h_row.get("進場價") or 0)
             sold_half = bool(h_row.get("已賣出一半", False))
             ticker = f"{code}.TW"
@@ -188,7 +201,7 @@ with tab2:
             ana = analyze_close_series(ticker, series, max_bias_pct, tp_mode, fixed_tp_pct, dynamic_r_mult)
 
             if "_error" in ana or entry_p <= 0:
-                m_rows.append({"代號": code, "名稱": h_row.get("名稱", ""), "進場價": entry_p, "現價": None, "目前報酬 (%)": None, "出一半目標價": None, "防守 MA50": None, "操作建議燈號": "⚪ 請確認代號或進場價"})
+                m_rows.append({"代號": code, "名稱": stock_name, "進場價": entry_p, "現價": None, "目前報酬 (%)": None, "出一半目標價": None, "防守 MA50": None, "操作建議燈號": "⚪ 請確認代號或進場價"})
                 continue
 
             curr_p, ma50_v = ana["還原收盤"], ana["MA50"]
@@ -207,11 +220,12 @@ with tab2:
             else:
                 sig = "🟢 趨勢維持中：抱牢等待目標價"
 
-            m_rows.append({"代號": code, "名稱": h_row.get("名稱", ""), "進場價": round(entry_p, 2), "現價": curr_p, "目前報酬 (%)": round(pnl_pct, 2), "出一半目標價": round(t_price, 2), "防守 MA50": ma50_v, "操作建議燈號": sig})
+            m_rows.append({"代號": code, "名稱": stock_name, "進場價": round(entry_p, 2), "現價": curr_p, "目前報酬 (%)": round(pnl_pct, 2), "出一半目標價": round(t_price, 2), "防守 MA50": ma50_v, "操作建議燈號": sig})
 
         if m_rows:
             st.dataframe(pd.DataFrame(m_rows), use_container_width=True, hide_index=True)
             st.download_button("💾 下載持倉清單備份 (CSV)", edited.to_csv(index=False).encode("utf-8-sig"), f"my_holdings_{taipei_today()}.csv", "text/csv")
+
 
 with tab3:
     st.info("此分頁預留給未來的第二套策略。")
