@@ -10,7 +10,7 @@ from strategy_core import (
     taipei_today,
 )
 
-st.set_page_config(page_title="台股多策略自動追蹤儀表板 v3", layout="wide")
+st.set_page_config(page_title="台股多策略自動追蹤儀表板 v3.1", layout="wide")
 
 logging.basicConfig(
     filename="app_errors.log",
@@ -25,7 +25,7 @@ st.markdown(
 )
 
 st.title("📈 台股多策略自動追蹤儀表板")
-st.caption("v3｜高速批次掃描、防追高乖離濾網、做法 B 分批停利與持倉監控")
+st.caption("v3.1｜三種回測驗證模式切換、高速批次掃描、防追高濾網與持倉監控")
 
 if "holdings_df" not in st.session_state:
     st.session_state["holdings_df"] = pd.DataFrame(
@@ -33,25 +33,49 @@ if "holdings_df" not in st.session_state:
     )
 
 with st.sidebar:
-    st.header("⚙️ 策略與風控設定")
-    market_filter_enabled = st.checkbox("啟用 0050 大盤進場濾網", value=True)
+    st.header("🎯 策略模式快速切換")
+    preset_mode = st.radio(
+        "選擇回測實戰模式",
+        options=[
+            "2. 純抱波段 (做法A + 有濾網) [推薦]",
+            "1. 基準版 (做法B 15% + 有濾網)",
+            "3. 無濾網純抱 (做法A + 關濾網)",
+            "4. 自訂風控與停利參數",
+        ],
+        index=0,
+    )
 
+    st.divider()
     st.subheader("🛡️ 防追高乖離率濾網")
     max_bias_pct = st.slider("最大允許距離 MA50 (%)", 3.0, 25.0, 10.0, 0.5)
 
-    st.subheader("💰 做法 B：先出一半停利設定")
-    tp_mode_label = st.radio(
-        "第一階段（賣出 1/2）觸發條件", options=["固定漲幅達標", "動態盈虧比（R 倍數）"], index=0
-    )
-    if tp_mode_label == "固定漲幅達標":
-        tp_mode, fixed_tp_pct, dynamic_r_mult = "fixed", st.slider("獲利達幾 % 先出一半", 8.0, 30.0, 15.0, 1.0), 2.0
+    if preset_mode.startswith("2."):
+        market_filter_enabled = True
+        tp_mode, fixed_tp_pct, dynamic_r_mult = "none", 9999.0, 2.0
+        st.info("目前套用：**開啟 0050 大盤濾網**，不設固定停利，一律抱到**連兩日破 MA50** 全出。")
+    elif preset_mode.startswith("1."):
+        market_filter_enabled = True
+        tp_mode, fixed_tp_pct, dynamic_r_mult = "fixed", 15.0, 2.0
+        st.info("目前套用：**開啟 0050 大盤濾網**，獲利達 **+15% 先出一半**，剩餘抱到破 MA50。")
+    elif preset_mode.startswith("3."):
+        market_filter_enabled = False
+        tp_mode, fixed_tp_pct, dynamic_r_mult = "none", 9999.0, 2.0
+        st.warning("目前套用：**關閉 0050 大盤濾網**（全天候進場），不設固定停利，波動較大。")
     else:
-        tp_mode, fixed_tp_pct, dynamic_r_mult = "dynamic", 15.0, st.slider("獲利達幾倍初始風險 (R)", 1.5, 4.0, 2.0, 0.5)
+        st.subheader("⚙️ 自訂濾網與停利")
+        market_filter_enabled = st.checkbox("啟用 0050 大盤進場濾網", value=True)
+        tp_choice = st.radio("出場方式", ["純抱波段（做法A）", "固定漲幅出一半（做法B）", "動態 R 倍數出一半"])
+        if tp_choice == "純抱波段（做法A）":
+            tp_mode, fixed_tp_pct, dynamic_r_mult = "none", 9999.0, 2.0
+        elif tp_choice == "固定漲幅出一半（做法B）":
+            tp_mode, fixed_tp_pct, dynamic_r_mult = "fixed", st.slider("獲利達幾 % 先出一半", 8.0, 40.0, 15.0, 1.0), 2.0
+        else:
+            tp_mode, fixed_tp_pct, dynamic_r_mult = "dynamic", 15.0, st.slider("獲利達幾倍風險 (R)", 1.5, 4.0, 2.0, 0.5)
 
 tab1, tab2, tab3 = st.tabs(
     [
         "📊 策略一：日線長均線順勢（前 10 大產業龍頭）",
-        "💼 我的持倉監控（做法 B 執行面板）",
+        "💼 我的持倉監控（執行面板）",
         "➕ 策略二：新策略預留分頁",
     ]
 )
@@ -68,15 +92,17 @@ try:
 except Exception as exc:
     logger.exception("批次掃描失敗：%s", exc)
     scan_error = str(exc)
-
 with tab1:
-    st.caption(f"進場：多頭排列且距離 MA50 ≤ {max_bias_pct}% ｜ 出場：先出 1/2，剩餘連兩日破 MA50 全出")
+    exit_desc = "先出 1/2，剩餘連兩日破 MA50 全出" if tp_mode != "none" else "純抱波段，直到連兩日破 MA50 全出"
+    st.caption(f"進場：多頭排列且距離 MA50 ≤ {max_bias_pct}% ｜ 出場：{exit_desc}")
+
     if st.button("🔄 清除快取並重新掃描最新數據", key="refresh_s1"):
         st.cache_data.clear()
         st.rerun()
 
     st.subheader("1️⃣ 大盤多空濾網：元大台灣 50（0050）")
-    mkt = analyze_close_series("0050.TW", batch_closes.get("0050.TW"), max_bias_pct, tp_mode, fixed_tp_pct, dynamic_r_mult)
+    core_tp_mode = "fixed" if tp_mode == "none" else tp_mode
+    mkt = analyze_close_series("0050.TW", batch_closes.get("0050.TW"), max_bias_pct, core_tp_mode, fixed_tp_pct, dynamic_r_mult)
     market_allow_entry, market_status = False, "無法判斷"
 
     if mkt and "_error" not in mkt:
@@ -88,9 +114,7 @@ with tab1:
         c5.metric("MA50", f'{mkt["MA50"]:.2f}')
         c6.metric("MA200", f'{mkt["MA200"]:.2f}')
 
-        market_allow_entry = (
-            mkt["還原收盤"] > mkt["MA50"] > mkt["MA200"] and not mkt["資料過期"]
-        )
+        market_allow_entry = mkt["還原收盤"] > mkt["MA50"] > mkt["MA200"] and not mkt["資料過期"]
         if mkt["資料過期"]:
             market_status = "資料過期，暫停新增部位"
             st.error(f'0050 資料過期（{mkt["日期"]}），大盤濾網暫停放行。')
@@ -114,18 +138,16 @@ with tab1:
 
         for _, row in top3_list.iterrows():
             ticker = f'{row["公司代號"]}.TW'
-            data = analyze_close_series(ticker, batch_closes.get(ticker), max_bias_pct, tp_mode, fixed_tp_pct, dynamic_r_mult)
+            data = analyze_close_series(ticker, batch_closes.get(ticker), max_bias_pct, core_tp_mode, fixed_tp_pct, dynamic_r_mult)
             if data and "_error" not in data:
+                if tp_mode == "none":
+                    data["出一半目標價"] = "— (純抱波段)"
+                    data["出一半漲幅 (%)"] = "—"
                 results.append({"產業別": row["產業別"], "代號": row["公司代號"], "名稱": row["公司簡稱"], "估算市值(億元)": round(row["估算市值(億元)"], 1), **data})
             else:
                 failures.append(data.get("_error", f'{row["公司代號"]}: 無資料'))
 
         result_df = pd.DataFrame(results)
-        if failures:
-            with st.expander(f"查看分析失敗標的（{len(failures)} 檔）"):
-                for f in failures:
-                    st.write(f"- {f}")
-
         if not result_df.empty:
             over_df = result_df[result_df["_is_entry"] & result_df["_is_overextended"] & ~result_df["資料過期"]].copy()
             valid_df = result_df[result_df["_is_actionable"]].copy()
@@ -133,20 +155,19 @@ with tab1:
             warn_df = result_df[result_df["_is_exit_warning"]].copy()
             exit_df = result_df[result_df["_is_exit_confirmed"]].copy()
 
-            st.subheader("3️⃣ 今日策略總覽與做法 B 價位")
+            st.subheader("3️⃣ 今日策略總覽與進出場名單")
             k1, k2, k3, k4, k5 = st.columns(5)
             k1.metric("成功分析", f"{len(result_df)} / {len(top3_list)}")
             k2.metric("🟢 可新增部位", len(action_df))
             k3.metric("⚠️ 乖離過大", len(over_df))
             k4.metric("🟠 單日跌破警戒", len(warn_df))
             k5.metric("🚨 確認離場", len(exit_df))
-            st.write(f"**大盤濾網狀態：{market_status if market_filter_enabled else '已手動關閉'}**")
+            st.write(f"**大盤濾網狀態：{market_status if market_filter_enabled else '已關閉（無濾網模式）'}**")
 
             t_act, t_over, t_warn, t_exit, t_all = st.tabs(
                 ["🟢 可新增部位", "⚠️ 乖離過大（勿追高）", "🟠 MA50 跌破警戒", "🚨 確認離場", "📋 全部 30 檔總表"]
             )
             cols = ["產業別", "代號", "名稱", "狀態總覽", "還原收盤", "MA50", "距離 MA50 (%)", "初始風險 1R (%)", "出一半目標價", "出一半漲幅 (%)", "日期"]
-
             with t_act:
                 st.dataframe(action_df[cols], use_container_width=True, hide_index=True)
             with t_over:
@@ -158,156 +179,116 @@ with tab1:
             with t_all:
                 all_c = ["產業別", "代號", "名稱", "估算市值(億元)", "狀態總覽", "還原收盤", "距離 MA50 (%)", "出一半目標價", "MA20", "MA50", "MA200", "MA20趨勢", "日期"]
                 st.dataframe(result_df[all_c].sort_values(["產業別", "估算市值(億元)"], ascending=[True, False]), use_container_width=True, hide_index=True)
-
 with tab2:
-    st.subheader("💼 做法 B 持倉分批停利與移動停損監控")
+    st.subheader("💼 持倉監控與執行面板")
     name_map = get_stock_name_map()
 
-    # 1. 新增 / 更新持倉表單（有明確的確認按鈕）
     st.markdown("##### 1️⃣ 新增或更新持倉")
-    col_in1, col_in2, col_in3, col_in4 = st.columns([1.2, 1.5, 1.2, 1.3])
-    with col_in1:
-        input_code = st.text_input("股票代號", placeholder="例如：2330", key="input_holding_code").strip()
-    with col_in2:
-        preview_name = name_map.get(input_code, "查無此上市代號" if input_code else "等待輸入代號...")
-        st.text_input("股票名稱（自動帶入）", value=preview_name, disabled=True)
-    with col_in3:
-        input_price = st.number_input("平均進場價", min_value=0.0, value=0.0, step=0.5, format="%.2f", key="input_holding_price")
-    with col_in4:
+    c_in1, c_in2, c_in3, c_in4 = st.columns([1.2, 1.5, 1.2, 1.3])
+    with c_in1:
+        in_code = st.text_input("股票代號", placeholder="例如：2330", key="in_code").strip()
+    with c_in2:
+        st.text_input("股票名稱（自動帶入）", value=name_map.get(in_code, "查無此上市代號" if in_code else "等待輸入..."), disabled=True)
+    with c_in3:
+        in_price = st.number_input("平均進場價", min_value=0.0, value=0.0, step=0.5, format="%.2f", key="in_price")
+    with c_in4:
         st.write("")
         st.write("")
-        input_sold_half = st.checkbox("已賣出一半？", value=False, key="input_holding_sold")
+        in_sold = st.checkbox("已賣出一半？", value=False, key="in_sold")
 
-    btn_col1, btn_col2 = st.columns([1, 4])
-    with btn_col1:
-        add_clicked = st.button("➕ 加入 / 更新持倉", type="primary", use_container_width=True)
-
-    if add_clicked:
-        if not input_code:
-            st.warning("⚠️ 請先輸入股票代號。")
-        elif input_code not in name_map:
-            st.error(f"❌ 找不到上市代號「{input_code}」，請確認是否為 4 碼上市股票代號。")
-        elif input_price <= 0:
-            st.warning("⚠️ 請輸入大於 0 的平均進場價。")
-        else:
-            df_curr = st.session_state["holdings_df"].copy()
-            df_curr["代號"] = df_curr["代號"].astype(str).str.strip()
-            new_row = {"代號": input_code, "名稱": name_map[input_code], "進場價": float(input_price), "已賣出一半": bool(input_sold_half)}
-            if input_code in df_curr["代號"].values:
-                idx = df_curr[df_curr["代號"] == input_code].index[0]
-                for k, v in new_row.items():
-                    df_curr.at[idx, k] = v
-                st.success(f"✅ 已更新 {input_code} {name_map[input_code]} 的持倉資料！")
+    if st.button("➕ 加入 / 更新持倉", type="primary"):
+        if in_code in name_map and in_price > 0:
+            df_c = st.session_state["holdings_df"].copy()
+            df_c["代號"] = df_c["代號"].astype(str).str.strip()
+            new_r = {"代號": in_code, "名稱": name_map[in_code], "進場價": float(in_price), "已賣出一半": bool(in_sold)}
+            if in_code in df_c["代號"].values:
+                idx = df_c[df_c["代號"] == in_code].index[0]
+                for k, v in new_r.items():
+                    df_c.at[idx, k] = v
             else:
-                df_curr = pd.concat([df_curr, pd.DataFrame([new_row])], ignore_index=True)
-                st.success(f"✅ 已將 {input_code} {name_map[input_code]} 加入下方監控清單！")
-            st.session_state["holdings_df"] = df_curr
+                df_c = pd.concat([df_c, pd.DataFrame([new_r])], ignore_index=True)
+            st.session_state["holdings_df"] = df_c
             st.rerun()
+        else:
+            st.warning("⚠️ 請確認已輸入正確的 4 碼上市股票代號與大於 0 的進場價。")
 
     st.divider()
-
-    # 2. 即時持倉行動指令表
     st.markdown("##### 2️⃣ 即時持倉行動指令表")
-    holdings_df = st.session_state["holdings_df"].copy()
-
-    if holdings_df.empty:
-        st.info("目前尚無持倉資料，請從上方輸入代號與進場價後點擊「➕ 加入 / 更新持倉」。")
-    else:
+    h_df = st.session_state["holdings_df"].copy()
+    if not h_df.empty:
         m_rows = list()
-        for _, h_row in holdings_df.iterrows():
-            code = str(h_row.get("代號", "")).strip()
+        for _, r in h_df.iterrows():
+            code = str(r.get("代號", "")).strip()
             if not code or code == "None":
                 continue
-
-            stock_name = name_map.get(code, h_row.get("名稱", ""))
-            entry_p = float(h_row.get("進場價") or 0)
-            sold_half = bool(h_row.get("已賣出一半", False))
-            ticker = f"{code}.TW"
-            series = batch_closes[ticker] if ticker in batch_closes else download_batch_closes([ticker]).get(ticker)
-            ana = analyze_close_series(ticker, series, max_bias_pct, tp_mode, fixed_tp_pct, dynamic_r_mult)
-
-            if "_error" in ana or entry_p <= 0:
-                m_rows.append({"代號": code, "名稱": stock_name, "進場價": entry_p, "已賣出一半": "✅ 是" if sold_half else "❌ 否", "現價": None, "目前報酬 (%)": None, "出一半目標價": None, "防守 MA50": None, "操作建議燈號": "⚪ 資料讀取異常"})
+            ep = float(r.get("進場價") or 0)
+            sold = bool(r.get("已賣出一半", False))
+            tk = f"{code}.TW"
+            s = batch_closes[tk] if tk in batch_closes else download_batch_closes([tk]).get(tk)
+            ana = analyze_close_series(tk, s, max_bias_pct, core_tp_mode, fixed_tp_pct, dynamic_r_mult)
+            if "_error" in ana or ep <= 0:
                 continue
+            cp, ma50_v = ana["還原收盤"], ana["MA50"]
+            pnl = (cp - ep) / ep * 100.0
 
-            curr_p, ma50_v = ana["還原收盤"], ana["MA50"]
-            pnl_pct = (curr_p - entry_p) / entry_p * 100.0
-            t_pct = fixed_tp_pct if tp_mode == "fixed" else max((entry_p - ma50_v) / entry_p * 100.0, 2.0) * dynamic_r_mult
-            t_price = entry_p * (1.0 + t_pct / 100.0)
+            if tp_mode == "none":
+                t_str, t_price = "— (純抱波段)", 9999999.0
+            else:
+                t_pct = fixed_tp_pct if tp_mode == "fixed" else max((ep - ma50_v) / ep * 100.0, 2.0) * dynamic_r_mult
+                t_price = ep * (1.0 + t_pct / 100.0)
+                t_str = f"{t_price:.2f}"
 
             if ana["_is_exit_confirmed"]:
-                sig = "🚨 連兩日破 MA50：剩餘部位全數出清"
+                sig = "🚨 連兩日破 MA50：全數出清"
             elif ana["_is_exit_warning"]:
-                sig = "🟠 單日跌破 MA50：明日若未站回準備全出"
-            elif (not sold_half) and (curr_p >= t_price):
-                sig = f"💰 獲利達標（≥{t_pct:.1f}%）：先賣出 1/2 鎖利！"
-            elif sold_half:
-                sig = "🛡️ 已出 1/2 鎖利：剩餘部位沿 MA50 續抱"
+                sig = "🟠 單日跌破 MA50：明日未站回準備全出"
+            elif tp_mode != "none" and (not sold) and cp >= t_price:
+                sig = "💰 獲利達標：先賣出 1/2 鎖利！"
+            elif sold:
+                sig = "🛡️ 已出 1/2：剩餘部位沿 MA50 續抱"
             else:
-                sig = "🟢 趨勢維持中：抱牢等待目標價"
+                sig = "🟢 趨勢維持中：沿 MA50 抱牢波段"
 
-            m_rows.append({"代號": code, "名稱": stock_name, "進場價": round(entry_p, 2), "已賣出一半": "✅ 是" if sold_half else "❌ 否", "現價": curr_p, "目前報酬 (%)": round(pnl_pct, 2), "出一半目標價": round(t_price, 2), "防守 MA50": ma50_v, "操作建議燈號": sig})
+            m_rows.append({"代號": code, "名稱": name_map.get(code, r.get("名稱", "")), "進場價": round(ep, 2), "已出一半": "✅" if sold else "❌", "現價": cp, "報酬(%)": round(pnl, 2), "出一半目標價": t_str, "防守 MA50": ma50_v, "操作建議燈號": sig})
 
         if m_rows:
             st.dataframe(pd.DataFrame(m_rows), use_container_width=True, hide_index=True)
 
-             # 3. 快速管理與備份（含 CSV 匯出與匯入還原）
         st.markdown("##### 3️⃣ 快速管理與備份")
-        mg_col1, mg_col2, mg_col3 = st.columns([1.8, 1.8, 1.4])
-        options_list = [f"{r['代號']} {name_map.get(str(r['代號']).strip(), r['名稱'])}" for _, r in holdings_df.iterrows()]
-
-        with mg_col1:
-            selected_item = st.selectbox("選擇要操作的持倉標的", options=options_list, key="manage_select")
-            selected_code = selected_item.split(" ")[0] if selected_item else ""
-
-        with mg_col2:
+        g1, g2, g3 = st.columns([1.8, 1.8, 1.4])
+        opts = [f"{r['代號']} {name_map.get(str(r['代號']).strip(), r['名稱'])}" for _, r in h_df.iterrows()]
+        with g1:
+            sel = st.selectbox("選擇操作標的", options=opts, key="sel_manage")
+            sel_c = sel.split(" ")[0] if sel else ""
+        with g2:
             st.write("")
             st.write("")
-            if st.button("🔄 切換「已賣出一半」狀態", use_container_width=True):
-                idx = holdings_df[holdings_df["代號"].astype(str).str.strip() == selected_code].index[0]
-                holdings_df.at[idx, "已賣出一半"] = not bool(holdings_df.at[idx, "已賣出一半"])
-                st.session_state["holdings_df"] = holdings_df
+            if st.button("🔄 切換「已賣出一半」", use_container_width=True):
+                idx = h_df[h_df["代號"].astype(str).str.strip() == sel_c].index[0]
+                h_df.at[idx, "已賣出一半"] = not bool(h_df.at[idx, "已賣出一半"])
+                st.session_state["holdings_df"] = h_df
                 st.rerun()
-
-        with mg_col3:
+        with g3:
             st.write("")
             st.write("")
             if st.button("🗑️ 刪除此標的", use_container_width=True):
-                holdings_df = holdings_df[holdings_df["代號"].astype(str).str.strip() != selected_code].reset_index(drop=True)
-                st.session_state["holdings_df"] = holdings_df
+                st.session_state["holdings_df"] = h_df[h_df["代號"].astype(str).str.strip() != sel_c].reset_index(drop=True)
                 st.rerun()
 
-        st.divider()
-        io_col1, io_col2 = st.columns([1, 1.5])
-        with io_col1:
-            st.download_button(
-                "💾 下載目前持倉清單備份 (CSV)",
-                holdings_df.to_csv(index=False).encode("utf-8-sig"),
-                f"my_holdings_{taipei_today()}.csv",
-                "text/csv",
-                use_container_width=True,
-            )
-        with io_col2:
-            uploaded_csv = st.file_uploader("📂 還原持倉備份（選擇之前下載的 CSV 檔）", type=["csv"], key="upload_holdings_csv")
-            if uploaded_csv is not None:
-                if st.button("📥 確認匯入並覆蓋目前持倉", type="primary"):
-                    try:
-                        imp_df = pd.read_csv(uploaded_csv, dtype={"代號": str})
-                        req_cols = {"代號", "進場價", "已賣出一半"}
-                        if not req_cols.issubset(set(imp_df.columns)):
-                            st.error("❌ CSV 檔案格式不符，請上傳從本系統下載的持倉備份檔。")
-                        else:
-                            imp_df["代號"] = imp_df["代號"].astype(str).str.strip()
-                            imp_df["名稱"] = imp_df["代號"].map(lambda c: name_map.get(c, ""))
-                            imp_df["進場價"] = pd.to_numeric(imp_df["進場價"], errors="coerce").fillna(0.0)
-                            imp_df["已賣出一半"] = imp_df["已賣出一半"].astype(str).str.lower().isin(["true", "1", "yes", "是"])
-                            st.session_state["holdings_df"] = imp_df[["代號", "名稱", "進場價", "已賣出一半"]]
-                            st.success("✅ 已成功匯入持倉清單！")
-                            st.rerun()
-                    except Exception as exc:
-                        st.error(f"❌ 讀取 CSV 失敗：{exc}")
-
-
+    io1, io2 = st.columns([1, 1.5])
+    with io1:
+        st.download_button("💾 下載持倉備份 (CSV)", st.session_state["holdings_df"].to_csv(index=False).encode("utf-8-sig"), f"my_holdings_{taipei_today()}.csv", "text/csv")
+    with io2:
+        up_csv = st.file_uploader("📂 上傳還原持倉備份 (CSV)", type=["csv"], key="up_csv")
+        if up_csv is not None and st.button("📥 確認匯入覆蓋"):
+            imp = pd.read_csv(up_csv, dtype={"代號": str})
+            if {"代號", "進場價", "已賣出一半"}.issubset(set(imp.columns)):
+                imp["代號"] = imp["代號"].astype(str).str.strip()
+                imp["名稱"] = imp["代號"].map(lambda c: name_map.get(c, ""))
+                imp["進場價"] = pd.to_numeric(imp["進場價"], errors="coerce").fillna(0.0)
+                imp["已賣出一半"] = imp["已賣出一半"].astype(str).str.lower().isin(["true", "1", "yes", "是"])
+                st.session_state["holdings_df"] = imp[["代號", "名稱", "進場價", "已賣出一半"]]
+                st.rerun()
 
 with tab3:
     st.info("此分頁預留給未來的第二套策略。")
