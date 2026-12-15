@@ -1,4 +1,5 @@
 import logging
+import math
 import pandas as pd
 import streamlit as st
 
@@ -10,7 +11,7 @@ from strategy_core import (
     taipei_today,
 )
 
-st.set_page_config(page_title="台股多策略自動追蹤儀表板 v3.1", layout="wide")
+st.set_page_config(page_title="台股多策略自動追蹤儀表板 v3.2", layout="wide")
 
 logging.basicConfig(
     filename="app_errors.log",
@@ -25,7 +26,7 @@ st.markdown(
 )
 
 st.title("📈 台股多策略自動追蹤儀表板")
-st.caption("v3.1｜三種回測驗證模式切換、高速批次掃描、防追高濾網與持倉監控")
+st.caption("v3.2｜保守半凱利部位試算、三種回測模式切換、高速掃描與持倉監控")
 
 if "holdings_df" not in st.session_state:
     st.session_state["holdings_df"] = pd.DataFrame(
@@ -46,23 +47,58 @@ with st.sidebar:
     )
 
     st.divider()
+    st.subheader("💰 半凱利部位試算器（保守基準）")
+    total_capital = st.number_input(
+        "總操作資金（新台幣元）",
+        min_value=10000,
+        max_value=1000000000,
+        value=1000000,
+        step=50000,
+    )
+    est_win_rate = st.slider(
+        "保守估計勝率 (%)",
+        min_value=20.0,
+        max_value=50.0,
+        value=33.0,
+        step=0.5,
+        help="回測為 35.7%，扣除生存者偏差後保守預設 33.0%",
+    )
+    est_payoff = st.slider(
+        "保守估計盈虧比",
+        min_value=1.5,
+        max_value=8.0,
+        value=4.5,
+        step=0.1,
+        help="回測為 7.79，保守打折預設 4.5",
+    )
+
+    p_win = est_win_rate / 100.0
+    q_loss = 1.0 - p_win
+    full_kelly_pct = max((est_payoff * p_win - q_loss) / est_payoff, 0.0) * 100.0
+    half_kelly_pct = full_kelly_pct * 0.5
+    per_slot_budget = total_capital * (half_kelly_pct / 100.0)
+
+    st.metric(
+        "半凱利單檔建議上限",
+        f"{half_kelly_pct:.2f}%",
+        f"單檔約 {per_slot_budget:,.0f} 元",
+        delta_color="off",
+    )
+
+    st.divider()
     st.subheader("🛡️ 防追高乖離率濾網")
     max_bias_pct = st.slider("最大允許距離 MA50 (%)", 3.0, 25.0, 10.0, 0.5)
 
     if preset_mode.startswith("2."):
         market_filter_enabled = True
         tp_mode, fixed_tp_pct, dynamic_r_mult = "none", 9999.0, 2.0
-        st.info("目前套用：**開啟 0050 大盤濾網**，不設固定停利，一律抱到**連兩日破 MA50** 全出。")
     elif preset_mode.startswith("1."):
         market_filter_enabled = True
         tp_mode, fixed_tp_pct, dynamic_r_mult = "fixed", 15.0, 2.0
-        st.info("目前套用：**開啟 0050 大盤濾網**，獲利達 **+15% 先出一半**，剩餘抱到破 MA50。")
     elif preset_mode.startswith("3."):
         market_filter_enabled = False
         tp_mode, fixed_tp_pct, dynamic_r_mult = "none", 9999.0, 2.0
-        st.warning("目前套用：**關閉 0050 大盤濾網**（全天候進場），不設固定停利，波動較大。")
     else:
-        st.subheader("⚙️ 自訂濾網與停利")
         market_filter_enabled = st.checkbox("啟用 0050 大盤進場濾網", value=True)
         tp_choice = st.radio("出場方式", ["純抱波段（做法A）", "固定漲幅出一半（做法B）", "動態 R 倍數出一半"])
         if tp_choice == "純抱波段（做法A）":
@@ -71,7 +107,6 @@ with st.sidebar:
             tp_mode, fixed_tp_pct, dynamic_r_mult = "fixed", st.slider("獲利達幾 % 先出一半", 8.0, 40.0, 15.0, 1.0), 2.0
         else:
             tp_mode, fixed_tp_pct, dynamic_r_mult = "dynamic", 15.0, st.slider("獲利達幾倍風險 (R)", 1.5, 4.0, 2.0, 0.5)
-
 tab1, tab2, tab3 = st.tabs(
     [
         "📊 策略一：日線長均線順勢（前 10 大產業龍頭）",
@@ -92,6 +127,7 @@ try:
 except Exception as exc:
     logger.exception("批次掃描失敗：%s", exc)
     scan_error = str(exc)
+
 with tab1:
     exit_desc = "先出 1/2，剩餘連兩日破 MA50 全出" if tp_mode != "none" else "純抱波段，直到連兩日破 MA50 全出"
     st.caption(f"進場：多頭排列且距離 MA50 ≤ {max_bias_pct}% ｜ 出場：{exit_desc}")
@@ -142,7 +178,12 @@ with tab1:
             if data and "_error" not in data:
                 if tp_mode == "none":
                     data["出一半目標價"] = "— (純抱波段)"
-                    data["出一半漲幅 (%)"] = "—"
+                cp_val = data["還原收盤"]
+                sug_shares = math.floor(per_slot_budget / cp_val) if cp_val > 0 else 0
+                sug_lots = sug_shares // 1000
+                sug_odd = sug_shares % 1000
+                data["建議買進股數"] = f"{sug_lots}張 + {sug_odd}股" if sug_lots > 0 else f"{sug_odd}股 (零股)"
+                data["預估投入(元)"] = int(sug_shares * cp_val)
                 results.append({"產業別": row["產業別"], "代號": row["公司代號"], "名稱": row["公司簡稱"], "估算市值(億元)": round(row["估算市值(億元)"], 1), **data})
             else:
                 failures.append(data.get("_error", f'{row["公司代號"]}: 無資料'))
@@ -155,19 +196,19 @@ with tab1:
             warn_df = result_df[result_df["_is_exit_warning"]].copy()
             exit_df = result_df[result_df["_is_exit_confirmed"]].copy()
 
-            st.subheader("3️⃣ 今日策略總覽與進出場名單")
+            st.subheader("3️⃣ 今日策略總覽與半凱利部位試算")
             k1, k2, k3, k4, k5 = st.columns(5)
             k1.metric("成功分析", f"{len(result_df)} / {len(top3_list)}")
             k2.metric("🟢 可新增部位", len(action_df))
             k3.metric("⚠️ 乖離過大", len(over_df))
             k4.metric("🟠 單日跌破警戒", len(warn_df))
             k5.metric("🚨 確認離場", len(exit_df))
-            st.write(f"**大盤濾網狀態：{market_status if market_filter_enabled else '已關閉（無濾網模式）'}**")
+            st.write(f"**大盤濾網：{market_status if market_filter_enabled else '已關閉'} ｜ 單檔半凱利上限：{per_slot_budget:,.0f} 元（{half_kelly_pct:.2f}%）**")
 
             t_act, t_over, t_warn, t_exit, t_all = st.tabs(
-                ["🟢 可新增部位", "⚠️ 乖離過大（勿追高）", "🟠 MA50 跌破警戒", "🚨 確認離場", "📋 全部 30 檔總表"]
+                ["🟢 可新增部位（含建議股數）", "⚠️ 乖離過大（勿追高）", "🟠 MA50 跌破警戒", "🚨 確認離場", "📋 全部 30 檔總表"]
             )
-            cols = ["產業別", "代號", "名稱", "狀態總覽", "還原收盤", "MA50", "距離 MA50 (%)", "初始風險 1R (%)", "出一半目標價", "出一半漲幅 (%)", "日期"]
+            cols = ["產業別", "代號", "名稱", "狀態總覽", "還原收盤", "建議買進股數", "預估投入(元)", "MA50", "距離 MA50 (%)", "出一半目標價", "日期"]
             with t_act:
                 st.dataframe(action_df[cols], use_container_width=True, hide_index=True)
             with t_over:
@@ -177,7 +218,7 @@ with tab1:
             with t_exit:
                 st.dataframe(exit_df[["產業別", "代號", "名稱", "離場訊號", "還原收盤", "MA50", "日期"]], use_container_width=True, hide_index=True)
             with t_all:
-                all_c = ["產業別", "代號", "名稱", "估算市值(億元)", "狀態總覽", "還原收盤", "距離 MA50 (%)", "出一半目標價", "MA20", "MA50", "MA200", "MA20趨勢", "日期"]
+                all_c = ["產業別", "代號", "名稱", "估算市值(億元)", "狀態總覽", "還原收盤", "建議買進股數", "距離 MA50 (%)", "MA20", "MA50", "MA200", "MA20趨勢", "日期"]
                 st.dataframe(result_df[all_c].sort_values(["產業別", "估算市值(億元)"], ascending=[True, False]), use_container_width=True, hide_index=True)
 with tab2:
     st.subheader("💼 持倉監控與執行面板")
