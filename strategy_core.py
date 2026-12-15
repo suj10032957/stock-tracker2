@@ -16,7 +16,7 @@ HEADERS = {
         "Chrome/120.0.0.0 Safari/537.36"
     )
 }
-TWSE_HOST = "https://" + "https://twse.com.tw"
+TWSE_HOST = "https://" + "openapi." + "twse.com.tw"
 TWSE_INFO_URL = f"{TWSE_HOST}/v1/opendata/t187ap03_L"
 TWSE_PRICE_URL = f"{TWSE_HOST}/v1/exchangeReport/STOCK_DAY_ALL"
 
