@@ -7,16 +7,6 @@ import requests
 import streamlit as st
 import yfinance as yf
 
-# ============================================================
-# 台股多策略自動追蹤儀表板 v3
-# 升級重點：
-# 1. 改用 yfinance 批次下載，掃描速度提升 5~8 倍
-# 2. 新增「最大允許距離 MA50 乖離率」防追高濾網
-# 3. 整合「做法 B（漲一段先出一半）」：支援固定%或動態 2R 目標價
-# 4. 區分「新鮮進場訊號（近 3 日轉強且未過熱）」與「波段續抱區」
-# 5. 新增「我的持倉監控」分頁，自動追蹤 1/2 停利達標與 MA50 破線
-# ============================================================
-
 st.set_page_config(page_title="台股多策略自動追蹤儀表板 v3", layout="wide")
 
 logging.basicConfig(
@@ -72,7 +62,6 @@ def taipei_today():
 
 
 def fetch_json_dataframe(url, required_columns, label):
-    """下載並驗證 TWSE JSON API。錯誤直接拋出，避免產生假資料。"""
     response = requests.get(url, headers=HEADERS, timeout=25)
     response.raise_for_status()
 
@@ -160,7 +149,6 @@ def get_top10_industries_top3_stocks():
 
 @st.cache_data(ttl=60 * 60, show_spinner=False)
 def download_batch_closes(tickers):
-    """一次性批次下載多檔股票的調整後收盤價，大幅減少網路請求時間。"""
     unique_tickers = sorted(set(tickers))
     if not unique_tickers:
         return {}
@@ -205,7 +193,6 @@ def analyze_close_series(
     fixed_tp_pct=15.0,
     dynamic_r_mult=2.0,
 ):
-    """根據收盤價序列計算均線、乖離率濾網與做法 B 目標價。"""
     try:
         if close is None or len(close) < 220:
             count = 0 if close is None else len(close)
@@ -220,7 +207,6 @@ def analyze_close_series(
         if len(calc) < 5:
             raise ValueError("均線計算後有效資料不足")
 
-        # 逐日判斷技術進場條件，用來判定是否為「近 3 日內新轉強」
         cond_entry_series = (
             (calc["close"] > calc["MA50"])
             & (calc["close"] > calc["MA200"])
@@ -252,18 +238,14 @@ def analyze_close_series(
         entry_today = bool(cond_entry_series.iloc[-1])
         entry_yesterday = bool(cond_entry_series.iloc[-2])
 
-        # 近 3 個交易日內剛轉強（避免已漲好幾個月的老波段被當成新買點）
         recent_turn_strong = entry_today and (not cond_entry_series.iloc[-4:-1].all())
         is_new_entry = entry_today and not entry_yesterday
 
-        # 乖離率與 1R 風險計算
         bias_ma50_pct = (close_val - ma50_val) / ma50_val * 100.0
         is_overextended = bias_ma50_pct > max_bias_pct
 
-        # 初始風險 1R：以今日收盤買進、跌破 MA50 停損的距離估算（保底 2%）
         init_risk_pct = max((close_val - ma50_val) / close_val * 100.0, 2.0)
 
-        # 做法 B：第一階段出一半的目標價
         if tp_mode == "fixed":
             target_gain_pct = fixed_tp_pct
         else:
@@ -271,13 +253,11 @@ def analyze_close_series(
 
         half_tp_price = close_val * (1.0 + target_gain_pct / 100.0)
 
-        # 離場邏輯：單日跌破為警戒；連續兩日收盤低於 MA50 為確認離場
         exit_warning_today = close_val < ma50_val
         exit_confirmed_today = (close_val < ma50_val) and (prev_close < prev_ma50)
         exit_confirmed_yesterday = (prev_close < prev_ma50) and (prev2_close < prev2_ma50)
         is_new_exit = exit_confirmed_today and not exit_confirmed_yesterday
 
-        # 狀態分類
         if data_is_stale:
             overall_status = "⚪ 資料可能過期"
         elif is_new_exit:
@@ -297,27 +277,27 @@ def analyze_close_series(
         else:
             overall_status = "🟡 區間觀察"
 
-        # 判斷是否屬於「新鮮可買進標的」（未過期、多頭成立、未超過乖離上限）
         is_actionable_candidate = (
-entry_today and (not is_overextended) and (not data_is_stale)
-)
-return {
-"日期": latest_date.strftime("%Y-%m-%d"),
-"資料距今天數": data_age_days,
-"資料過期": data_is_stale,
-"狀態總覽": overall_status,
-"還原收盤": round(close_val, 2),
-"距離 MA50 (%)": round(bias_ma50_pct, 2),
-"初始風險 1R (%)": round(init_risk_pct, 2),
-"出一半目標價": round(half_tp_price, 2),
-"出一半漲幅 (%)": round(target_gain_pct, 1),
-"MA20": round(ma20_val, 2),
-"MA50": round(ma50_val, 2),
-"MA200": round(ma200_val, 2),
-"MA20趨勢": "上升 📈" if ma20_val > prev_ma20 else "下彎/持平 📉",
-"進場訊號": (
-"🔥 今日新轉強"
-if is_new_entry
+            entry_today and (not is_overextended) and (not data_is_stale)
+        )
+
+        return {
+            "日期": latest_date.strftime("%Y-%m-%d"),
+            "資料距今天數": data_age_days,
+            "資料過期": data_is_stale,
+            "狀態總覽": overall_status,
+            "還原收盤": round(close_val, 2),
+            "距離 MA50 (%)": round(bias_ma50_pct, 2),
+            "初始風險 1R (%)": round(init_risk_pct, 2),
+            "出一半目標價": round(half_tp_price, 2),
+            "出一半漲幅 (%)": round(target_gain_pct, 1),
+            "MA20": round(ma20_val, 2),
+            "MA50": round(ma50_val, 2),
+            "MA200": round(ma200_val, 2),
+            "MA20趨勢": "上升 📈" if ma20_val > prev_ma20 else "下彎/持平 📉",
+            "進場訊號": (
+                "🔥 今日新轉強"
+                if is_new_entry
 else (
 "⚠️ 乖離過大"
 if (entry_today and is_overextended)
@@ -345,18 +325,12 @@ else ("🟠 單日跌破警戒" if exit_warning_today else "—")
 except Exception as exc:
 logger.exception("股票 %s 分析失敗：%s", ticker, exc)
 return {"_error": f"{ticker}: {exc}"}
-
------------------------ 初始化持倉 Session State -----------------------
-
 if "holdings_df" not in st.session_state:
 st.session_state["holdings_df"] = pd.DataFrame(
 [
 {"代號": "2330", "名稱": "台積電(範例)", "進場價": 1000.0, "已賣出一半": False},
 ]
 )
-
------------------------ 側邊欄：濾網與做法 B 參數 -----------------------
-
 with st.sidebar:
 st.header("⚙️ 策略與風控設定")
 market_filter_enabled = st.checkbox("啟用 0050 大盤進場濾網", value=True)
@@ -390,9 +364,6 @@ strategy_tab1, strategy_tab2, strategy_tab3 = st.tabs(
 "➕ 策略二：新策略預留分頁",
 ]
 )
-
-預先抓取產業龍頭清單與批次行情
-
 top3_list = pd.DataFrame()
 top10_industries = []
 scan_error = None
@@ -401,7 +372,6 @@ try:
 with st.spinner("正在高速掃描上市公司產業龍頭與批次歷史行情..."):
 top3_list, top10_industries = get_top10_industries_top3_stocks()
 all_tickers = ["0050.TW"] + [f"{code}.TW" for code in top3_list["公司代號"]]
-# 把持倉代號也一併納入批次下載
 holding_codes = (
 st.session_state["holdings_df"]["代號"]
 .dropna()
@@ -414,9 +384,6 @@ batch_closes = download_batch_closes(all_tickers)
 except Exception as exc:
 logger.exception("批次掃描失敗：%s", exc)
 scan_error = str(exc)
-
-======================= 分頁一：策略一主畫面 =======================
-
 with strategy_tab1:
 st.caption(
 f"進場：收盤 > MA50 & MA200、MA50 > MA200、MA20 上升、距離 MA50 ≤ {max_bias_pct}% ｜ "
@@ -507,11 +474,9 @@ else:
 stale_count = int(result_df["資料過期"].sum())
 if stale_count:
 st.warning(f"有 {stale_count} 檔個股行情可能過期；過期資料不作為當日交易依據。")
-# 符合技術多頭但乖離過大
 overextended_df = result_df[
 result_df["_is_entry"] & result_df["_is_overextended"] & ~result_df["資料過期"]
 ].copy()
-# 符合技術多頭且乖離在允許範圍內
 valid_candidates = result_df[result_df["_is_actionable_candidate"]].copy()
 if market_filter_enabled and not market_allow_entry:
 actionable_entries = valid_candidates.iloc[0:0].copy()
@@ -594,9 +559,6 @@ result_df[all_cols].sort_values(["產業別", "估算市值(億元)"], ascending
 use_container_width=True,
 hide_index=True,
 )
-
-======================= 分頁二：我的持倉監控 =======================
-
 with strategy_tab2:
 st.subheader("💼 做法 B 持倉分批停利與移動停損監控")
 st.caption(
@@ -625,7 +587,6 @@ continue
 entry_price = float(h_row.get("進場價") or 0)
 sold_half = bool(h_row.get("已賣出一半", False))
 ticker = f"{code}.TW"
-# 若不在批次快取中（例如使用者剛輸入新代號），即時補抓該檔
 series = batch_closes.get(ticker)
 if series is None:
 extra_map = download_batch_closes([ticker])
@@ -655,14 +616,12 @@ continue
 curr_price = analysis["還原收盤"]
 ma50_val = analysis["MA50"]
 pnl_pct = (curr_price - entry_price) / entry_price * 100.0
-# 根據持倉進場價計算做法 B 目標價
 if tp_mode == "fixed":
 h_target_pct = fixed_tp_pct
 else:
 h_init_risk = max((entry_price - ma50_val) / entry_price * 100.0, 2.0)
 h_target_pct = h_init_risk * dynamic_r_mult
 h_target_price = entry_price * (1.0 + h_target_pct / 100.0)
-# 判斷行動指令（優先順序：確認破線全出 > 單日跌破警戒 > 達標出一半 > 續抱）
 if analysis["_is_exit_confirmed"]:
 action_signal = "🚨 連兩日破 MA50：剩餘部位全數出清"
 elif analysis["_is_exit_warning"]:
@@ -690,7 +649,6 @@ st.divider()
 st.subheader("📋 即時持倉行動指令表")
 monitor_df = pd.DataFrame(monitor_rows)
 st.dataframe(monitor_df, use_container_width=True, hide_index=True)
-# 提供 CSV 匯出備份，避免重整網頁後遺失持倉紀錄
 csv_data = edited_holdings.to_csv(index=False).encode("utf-8-sig")
 st.download_button(
 label="💾 下載目前持倉清單備份 (CSV)",
@@ -698,9 +656,6 @@ data=csv_data,
 file_name=f"my_holdings_{taipei_today()}.csv",
 mime="text/csv",
 )
-
-======================= 分頁三：預留分頁 =======================
-
 with strategy_tab3:
 st.info("此分頁預留給未來的第二套策略（例如：週線 20MA 波段策略或中小型股動能策略）。")
 st.divider()
