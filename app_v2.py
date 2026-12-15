@@ -34,14 +34,14 @@ if "holdings_df" not in st.session_state:
     )
 
 with st.sidebar:
-    st.header("🎯 策略模式快速切換")
+    st.header("🎯 策略實戰模式")
     preset_mode = st.radio(
-        "選擇回測實戰模式",
+        "選擇執行模式",
         options=[
-            "2. 純抱波段 (做法A + 有濾網) [推薦]",
-            "1. 基準版 (做法B 15% + 有濾網)",
-            "3. 無濾網純抱 (做法A + 關濾網)",
-            "4. 自訂風控與停利參數",
+            "1. 主力推薦：純抱波段（有大盤濾網）",
+            "2. 穩健分批：+15%出一半（有大盤濾網）",
+            "3. 積極進取：純抱波段（關閉大盤濾網）",
+            "4. 自訂模式：手動微調濾網與停利",
         ],
         index=0,
     )
@@ -89,10 +89,10 @@ with st.sidebar:
     st.subheader("🛡️ 防追高乖離率濾網")
     max_bias_pct = st.slider("最大允許距離 MA50 (%)", 3.0, 25.0, 10.0, 0.5)
 
-    if preset_mode.startswith("2."):
+    if preset_mode.startswith("1."):
         market_filter_enabled = True
         tp_mode, fixed_tp_pct, dynamic_r_mult = "none", 9999.0, 2.0
-    elif preset_mode.startswith("1."):
+    elif preset_mode.startswith("2."):
         market_filter_enabled = True
         tp_mode, fixed_tp_pct, dynamic_r_mult = "fixed", 15.0, 2.0
     elif preset_mode.startswith("3."):
@@ -100,13 +100,14 @@ with st.sidebar:
         tp_mode, fixed_tp_pct, dynamic_r_mult = "none", 9999.0, 2.0
     else:
         market_filter_enabled = st.checkbox("啟用 0050 大盤進場濾網", value=True)
-        tp_choice = st.radio("出場方式", ["純抱波段（做法A）", "固定漲幅出一半（做法B）", "動態 R 倍數出一半"])
-        if tp_choice == "純抱波段（做法A）":
+        tp_choice = st.radio("出場方式", ["純抱波段（抱到破線）", "固定漲幅出一半", "動態 R 倍數出一半"])
+        if tp_choice == "純抱波段（抱到破線）":
             tp_mode, fixed_tp_pct, dynamic_r_mult = "none", 9999.0, 2.0
-        elif tp_choice == "固定漲幅出一半（做法B）":
+        elif tp_choice == "固定漲幅出一半":
             tp_mode, fixed_tp_pct, dynamic_r_mult = "fixed", st.slider("獲利達幾 % 先出一半", 8.0, 40.0, 15.0, 1.0), 2.0
         else:
             tp_mode, fixed_tp_pct, dynamic_r_mult = "dynamic", 15.0, st.slider("獲利達幾倍風險 (R)", 1.5, 4.0, 2.0, 0.5)
+
 tab1, tab2, tab3 = st.tabs(
     [
         "📊 策略一：日線長均線順勢（前 10 大產業龍頭）",
