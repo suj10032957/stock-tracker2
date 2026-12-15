@@ -251,3 +251,14 @@ def analyze_close_series(
     except Exception as exc:
         logger.exception("股票 %s 分析失敗：%s", ticker, exc)
         return {"_error": f"{ticker}: {exc}"}
+@st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
+def get_stock_name_map():
+    """取得全體 TWSE 上市公司 {代號: 公司簡稱} 對照字典。"""
+    try:
+        info_df = fetch_json_dataframe(TWSE_INFO_URL, REQUIRED_INFO, "上市公司基本資料")
+        codes = info_df["公司代號"].astype(str).str.strip()
+        names = info_df["公司簡稱"].astype(str).str.strip()
+        return dict(zip(codes, names))
+    except Exception as exc:
+        logger.exception("取得股票名稱對照表失敗：%s", exc)
+        return {}
