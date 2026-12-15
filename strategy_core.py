@@ -127,7 +127,12 @@ def download_batch_closes(tickers):
         return {}
 
     downloaded = yf.download(
-        unique_tickers, period="3y", interval="1d", auto_adjust=True, progress=False, threads=True
+        unique_tickers,
+        period="3y",
+        interval="1d",
+        auto_adjust=True,
+        progress=False,
+        threads=False,
     )
     if downloaded is None or downloaded.empty:
         return {}
@@ -141,9 +146,10 @@ def download_batch_closes(tickers):
             if ticker in close_df.columns:
                 s = pd.to_numeric(close_df[ticker], errors="coerce").dropna()
                 close_map[ticker] = s[~s.index.duplicated(keep="last")].sort_index()
-    elif "Close" in downloaded.columns and len(unique_tickers) == 1:
+    elif "Close" in downloaded.columns:
         s = pd.to_numeric(downloaded["Close"], errors="coerce").dropna()
-        close_map[unique_tickers[0]] = s[~s.index.duplicated(keep="last")].sort_index()
+        if len(unique_tickers) == 1:
+            close_map[unique_tickers[0]] = s[~s.index.duplicated(keep="last")].sort_index()
     return close_map
 
 
