@@ -318,7 +318,11 @@ return {
 "進場訊號": (
 "🔥 今日新轉強"
 if is_new_entry
-else ("⚠️ 乖離過大" if (entry_today and is_overextended) else ("✅ 符合" if entry_today else "—"))
+else (
+"⚠️ 乖離過大"
+if (entry_today and is_overextended)
+else ("✅ 符合" if entry_today else "—")
+)
 ),
 "離場訊號": (
 "🚨 新確認離場"
