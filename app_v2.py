@@ -5,6 +5,7 @@ import streamlit as st
 from strategy_core import (
     analyze_close_series,
     download_batch_closes,
+    get_stock_name_map,
     get_top10_industries_top3_stocks,
     taipei_today,
 )
