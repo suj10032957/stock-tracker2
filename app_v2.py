@@ -251,7 +251,7 @@ with tab2:
         if m_rows:
             st.dataframe(pd.DataFrame(m_rows), use_container_width=True, hide_index=True)
 
-        # 3. 快速修改狀態 / 刪除 / 匯出備份
+             # 3. 快速管理與備份（含 CSV 匯出與匯入還原）
         st.markdown("##### 3️⃣ 快速管理與備份")
         mg_col1, mg_col2, mg_col3 = st.columns([1.8, 1.8, 1.4])
         options_list = [f"{r['代號']} {name_map.get(str(r['代號']).strip(), r['名稱'])}" for _, r in holdings_df.iterrows()]
@@ -277,7 +277,35 @@ with tab2:
                 st.session_state["holdings_df"] = holdings_df
                 st.rerun()
 
-        st.download_button("💾 下載目前持倉清單備份 (CSV)", holdings_df.to_csv(index=False).encode("utf-8-sig"), f"my_holdings_{taipei_today()}.csv", "text/csv")
+        st.divider()
+        io_col1, io_col2 = st.columns([1, 1.5])
+        with io_col1:
+            st.download_button(
+                "💾 下載目前持倉清單備份 (CSV)",
+                holdings_df.to_csv(index=False).encode("utf-8-sig"),
+                f"my_holdings_{taipei_today()}.csv",
+                "text/csv",
+                use_container_width=True,
+            )
+        with io_col2:
+            uploaded_csv = st.file_uploader("📂 還原持倉備份（選擇之前下載的 CSV 檔）", type=["csv"], key="upload_holdings_csv")
+            if uploaded_csv is not None:
+                if st.button("📥 確認匯入並覆蓋目前持倉", type="primary"):
+                    try:
+                        imp_df = pd.read_csv(uploaded_csv, dtype={"代號": str})
+                        req_cols = {"代號", "進場價", "已賣出一半"}
+                        if not req_cols.issubset(set(imp_df.columns)):
+                            st.error("❌ CSV 檔案格式不符，請上傳從本系統下載的持倉備份檔。")
+                        else:
+                            imp_df["代號"] = imp_df["代號"].astype(str).str.strip()
+                            imp_df["名稱"] = imp_df["代號"].map(lambda c: name_map.get(c, ""))
+                            imp_df["進場價"] = pd.to_numeric(imp_df["進場價"], errors="coerce").fillna(0.0)
+                            imp_df["已賣出一半"] = imp_df["已賣出一半"].astype(str).str.lower().isin(["true", "1", "yes", "是"])
+                            st.session_state["holdings_df"] = imp_df[["代號", "名稱", "進場價", "已賣出一半"]]
+                            st.success("✅ 已成功匯入持倉清單！")
+                            st.rerun()
+                    except Exception as exc:
+                        st.error(f"❌ 讀取 CSV 失敗：{exc}")
 
 
 
