@@ -35,7 +35,7 @@ HEADERS = {
         "Chrome/120.0.0.0 Safari/537.36"
     )
 }
-TWSE_HOST = "https://twse.com.tw"
+TWSE_HOST = "https://openapi.twse.com.tw"
 TWSE_INFO_URL = f"{TWSE_HOST}/v1/opendata/t187ap03_L"
 TWSE_PRICE_URL = f"{TWSE_HOST}/v1/exchangeReport/STOCK_DAY_ALL"
 
@@ -281,38 +281,40 @@ def analyze_close_series(
             entry_today and (not is_overextended) and (not data_is_stale)
         )
 
+        if is_new_entry:
+            entry_label = "🔥 今日新轉強"
+        elif entry_today and is_overextended:
+            entry_label = "⚠️ 乖離過大"
+        elif entry_today:
+            entry_label = "✅ 符合"
+        else:
+            entry_label = "—"
+
+        if is_new_exit:
+            exit_label = "🚨 新確認離場"
+        elif exit_confirmed_today:
+            exit_label = "🔴 連續兩日跌破"
+        elif exit_warning_today:
+            exit_label = "🟠 單日跌破警戒"
+        else:
+            exit_label = "—"
+
         return {
             "日期": latest_date.strftime("%Y-%m-%d"),
             "資料距今天數": data_age_days,
             "資料過期": data_is_stale,
             "狀態總覽": overall_status,
             "還原收盤": round(close_val, 2),
-            "距離 MA50 (%)": round(bias_ma50_pct, 2),
-            "初始風險 1R (%)": round(init_risk_pct, 2),
-            "出一半目標價": round(half_tp_price, 2),
-            "出一半漲幅 (%)": round(target_gain_pct, 1),
-            "MA20": round(ma20_val, 2),
-            "MA50": round(ma50_val, 2),
-            "MA200": round(ma200_val, 2),
-            "MA20趨勢": "上升 📈" if ma20_val > prev_ma20 else "下彎/持平 📉",
-            "進場訊號": (
-                "🔥 今日新轉強"
-                if is_new_entry
-else (
-"⚠️ 乖離過大"
-if (entry_today and is_overextended)
-else ("✅ 符合" if entry_today else "—")
-)
-),
-"離場訊號": (
-"🚨 新確認離場"
-if is_new_exit
-else (
-"🔴 連續兩日跌破"
-if exit_confirmed_today
-else ("🟠 單日跌破警戒" if exit_warning_today else "—")
-)
-),
+"距離 MA50 (%)": round(bias_ma50_pct, 2),
+"初始風險 1R (%)": round(init_risk_pct, 2),
+"出一半目標價": round(half_tp_price, 2),
+"出一半漲幅 (%)": round(target_gain_pct, 1),
+"MA20": round(ma20_val, 2),
+"MA50": round(ma50_val, 2),
+"MA200": round(ma200_val, 2),
+"MA20趨勢": "上升 📈" if ma20_val > prev_ma20 else "下彎/持平 📉",
+"進場訊號": entry_label,
+"離場訊號": exit_label,
 "_is_entry": bool(entry_today),
 "_is_actionable_candidate": bool(is_actionable_candidate),
 "_is_overextended": bool(is_overextended),
