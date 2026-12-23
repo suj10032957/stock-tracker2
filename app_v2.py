@@ -107,6 +107,7 @@ with st.sidebar:
             tp_mode, fixed_tp_pct, dynamic_r_mult = "fixed", st.slider("獲利達幾 % 先出一半", 8.0, 40.0, 15.0, 1.0), 2.0
         else:
             tp_mode, fixed_tp_pct, dynamic_r_mult = "dynamic", 15.0, st.slider("獲利達幾倍風險 (R)", 1.5, 4.0, 2.0, 0.5)
+
 tab1, tab2, tab3 = st.tabs(
     [
         "📊 策略一：日線長均線順勢（前 10 大產業龍頭）",
@@ -153,7 +154,11 @@ with tab1:
         market_allow_entry = mkt["還原收盤"] > mkt["MA50"] > mkt["MA200"] and not mkt["資料過期"]
         if mkt["資料過期"]:
             market_status = "資料過期，暫停新增部位"
-            st.error(f'0050 資料過期（{mkt["日期"]}），大盤濾網暫停放行。')
+            age_d = mkt.get("資料距今天數", "?")
+            st.error(
+                f'0050 資料過期（最新：{mkt["日期"]}，已落後 {age_d} 天），大盤濾網暫停放行。'
+                '請先確認上游行情是否已更新，或至 strategy_core.py 檢查抓取/門檻。'
+            )
         elif market_allow_entry:
             market_status = "允許新增部位"
             st.success("🟢 0050 位於 MA50、MA200 之上且均線多頭排列：大盤濾網放行。")
@@ -221,8 +226,12 @@ with tab1:
             with t_all:
                 all_c = ["產業別", "代號", "名稱", "估算市值(億元)", "狀態總覽", "還原收盤", "距離 MA50 (%)", "MA20", "MA50", "MA200", "MA20趨勢", "日期"]
                 st.dataframe(result_df[all_c].sort_values(["產業別", "估算市值(億元)"], ascending=[True, False]), use_container_width=True, hide_index=True)
+
 with tab2:
     st.subheader("💼 持倉監控與執行面板")
+    if scan_error:
+        st.warning(f"批次掃描曾發生異常（{scan_error}），目前持倉表將改採單檔補抓，請留意資料日期是否為最新。")
+
     name_map = get_stock_name_map()
 
     st.markdown("##### 1️⃣ 新增或更新持倉")
@@ -280,18 +289,36 @@ with tab2:
                 t_price = ep * (1.0 + t_pct / 100.0)
                 t_str = f"{t_price:.2f}"
 
+            stale_prefix = "⚠️ 舊資料｜" if ana.get("資料過期") else ""
             if ana["_is_exit_confirmed"]:
-                sig = "🚨 連兩日破 MA50：全數出清"
+                sig = (
+                    f"{stale_prefix}🚨 連兩日破 MA50：全數出清"
+                    if not ana.get("資料過期")
+                    else f"{stale_prefix}待確認連兩日破 MA50"
+                )
             elif ana["_is_exit_warning"]:
-                sig = "🟠 單日跌破 MA50：明日未站回準備全出"
+                sig = f"{stale_prefix}🟠 單日跌破 MA50：明日未站回準備全出"
             elif tp_mode != "none" and (not sold) and cp >= t_price:
-                sig = "💰 獲利達標：先賣出 1/2 鎖利！"
+                sig = f"{stale_prefix}💰 獲利達標：先賣出 1/2 鎖利！"
             elif sold:
-                sig = "🛡️ 已出 1/2：剩餘部位沿 MA50 續抱"
+                sig = f"{stale_prefix}🛡️ 已出 1/2：剩餘部位沿 MA50 續抱"
             else:
-                sig = "🟢 趨勢維持中：沿 MA50 抱牢波段"
+                sig = f"{stale_prefix}🟢 趨勢維持中：沿 MA50 抱牢波段"
 
-            m_rows.append({"代號": code, "名稱": name_map.get(code, r.get("名稱", "")), "進場價": round(ep, 2), "已出一半": "✅" if sold else "❌", "現價": cp, "報酬(%)": round(pnl, 2), "出一半目標價": t_str, "防守 MA50": ma50_v, "操作建議燈號": sig})
+            m_rows.append(
+                {
+                    "代號": code,
+                    "名稱": name_map.get(code, r.get("名稱", "")),
+                    "資料日期": ana.get("日期", ""),
+                    "進場價": round(ep, 2),
+                    "已出一半": "✅" if sold else "❌",
+                    "現價": cp,
+                    "報酬(%)": round(pnl, 2),
+                    "出一半目標價": t_str,
+                    "防守 MA50": ma50_v,
+                    "操作建議燈號": sig,
+                }
+            )
 
         if m_rows:
             st.dataframe(pd.DataFrame(m_rows), use_container_width=True, hide_index=True)
