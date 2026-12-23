@@ -361,4 +361,9 @@ with tab2:
                 st.rerun()
 
 with tab3:
-    st.info("此分頁預留給未來的第二套策略。")
+    render_strategy2_tab(
+        name_map=get_stock_name_map(),
+        max_bias_pct=max_bias_pct,
+        total_capital=total_capital,
+        per_slot_budget=per_slot_budget,
+    )
