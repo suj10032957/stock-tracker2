@@ -224,3 +224,79 @@ def build_strategy2_tables(
 
 def render_strategy2_tab(
     name_map: dict[str, str],
+    max_bias_pct: float,
+    total_capital: float,
+    per_slot_budget: float,
+):
+    st.subheader("五大產業短均線監測儀表板（5 / 20 / 50 日線）")
+
+    with st.expander("⚙️ 回測基準匯入與快取設定", expanded=False):
+        c1, c2 = st.columns([3, 1])
+        with c1:
+            up_trades = st.file_uploader(
+                "上傳回測交易明細 CSV（支援 產業/sector 與 pnl）",
+                type=["csv"],
+                key="s2_trades_csv",
+            )
+        with c2:
+            st.write("")
+            st.write("")
+            if st.button("🔄 刷新行情快取", key="refresh_s2", use_container_width=True):
+                fetch_ohlcv_panel.clear()
+                st.rerun()
+
+    trades_override = None
+    if up_trades is not None:
+        try:
+            trades_override = pd.read_csv(up_trades)
+        except Exception as exc:
+            st.warning(f"交易 CSV 讀取失敗，改用內建基準：{exc}")
+
+    mkt_status, mkt_allow, mkt_anomaly, sec_df, stocks_df = build_strategy2_tables(
+        name_map=name_map,
+        max_bias_pct=max_bias_pct,
+        total_capital=total_capital,
+        per_slot_budget=per_slot_budget,
+        trades_override=trades_override,
+    )
+
+    st.caption(f"大盤濾網：{mkt_status}")
+    if mkt_anomaly:
+        st.warning("偵測到加權指數與 50 日線差距異常偏大，請確認上游行情資料是否正確。")
+
+    if not sec_df.empty:
+        cols = st.columns(len(sec_df))
+        for col, (_, r) in zip(cols, sec_df.iterrows()):
+            with col:
+                st.metric(
+                    label=f"{r['產業']} · {r['定位']}",
+                    value=f"多排 {r['多排家數']}",
+                    help=f"策略體質：{r['策略體質']}｜當下狀態：{r['當下狀態']}｜去極端PF：{r['去極端PF']}｜建議權重：{r['建議權重']}",
+                )
+
+        st.markdown("#### 產業健康度與回測基準")
+        st.dataframe(sec_df, use_container_width=True, hide_index=True)
+
+    if not stocks_df.empty:
+        st.markdown("#### 成分股監測明細")
+        f1, f2 = st.columns([3, 1.2])
+        with f1:
+            sec_filter = st.multiselect(
+                "篩選產業",
+                options=SECTOR_ORDER,
+                default=SECTOR_ORDER,
+                key="s2_sec_filter",
+            )
+        with f2:
+            st.write("")
+            st.write("")
+            only_alerts = st.checkbox("只看風控提示", value=False, key="s2_only_alerts")
+
+        view_df = stocks_df[stocks_df["產業"].isin(sec_filter)].copy()
+        if only_alerts:
+            view_df = view_df[view_df["風控提示"] != "正常"]
+
+        if not mkt_allow:
+            st.caption("提示：大盤未站穩 50 日線，參考配置僅供觀察，暫緩高波動產業加碼。")
+
+        st.dataframe(view_df, use_container_width=True, hide_index=True)
