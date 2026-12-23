@@ -2,6 +2,7 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import requests
 import streamlit as st
@@ -120,36 +121,71 @@ def get_top10_industries_top3_stocks():
     return output.drop(columns=["估算市值"]), top10_industries
 
 
-@st.cache_data(ttl=60 * 60, show_spinner=False)
-def download_batch_closes(tickers):
-    unique_tickers = sorted(set(tickers))
-    if not unique_tickers:
-        return {}
-
-    downloaded = yf.download(
-        unique_tickers,
-        period="3y",
+def _download_single_close(ticker, period="3y"):
+    df = yf.download(
+        ticker,
+        period=period,
         interval="1d",
         auto_adjust=True,
         progress=False,
         threads=False,
     )
-    if downloaded is None or downloaded.empty:
+    if df is None or df.empty or "Close" not in df:
+        return pd.Series(dtype="float64")
+    close_col = df["Close"]
+    if isinstance(close_col, pd.DataFrame):
+        close_col = close_col.iloc[:, 0]
+    s = pd.to_numeric(close_col, errors="coerce").dropna()
+    return s[~s.index.duplicated(keep="last")].sort_index()
+
+
+@st.cache_data(ttl=15 * 60, show_spinner=False)
+def download_batch_closes(tickers):
+    unique_tickers = sorted(set(tickers))
+    if not unique_tickers:
         return {}
 
     close_map = {}
-    if isinstance(downloaded.columns, pd.MultiIndex):
-        if "Close" not in downloaded.columns.get_level_values(0):
-            return {}
-        close_df = downloaded["Close"]
-        for ticker in unique_tickers:
-            if ticker in close_df.columns:
-                s = pd.to_numeric(close_df[ticker], errors="coerce").dropna()
-                close_map[ticker] = s[~s.index.duplicated(keep="last")].sort_index()
-    elif "Close" in downloaded.columns:
-        s = pd.to_numeric(downloaded["Close"], errors="coerce").dropna()
-        if len(unique_tickers) == 1:
-            close_map[unique_tickers[0]] = s[~s.index.duplicated(keep="last")].sort_index()
+    try:
+        downloaded = yf.download(
+            unique_tickers,
+            period="3y",
+            interval="1d",
+            auto_adjust=True,
+            progress=False,
+            threads=False,
+        )
+        if downloaded is not None and not downloaded.empty:
+            if (
+                isinstance(downloaded.columns, pd.MultiIndex)
+                and "Close" in downloaded.columns.get_level_values(0)
+            ):
+                close_df = downloaded["Close"]
+                for ticker in unique_tickers:
+                    if ticker in close_df.columns:
+                        s = pd.to_numeric(close_df[ticker], errors="coerce").dropna()
+                        close_map[ticker] = s[~s.index.duplicated(keep="last")].sort_index()
+            elif "Close" in downloaded.columns and len(unique_tickers) == 1:
+                s = pd.to_numeric(downloaded["Close"], errors="coerce").dropna()
+                close_map[unique_tickers[0]] = s[~s.index.duplicated(keep="last")].sort_index()
+    except Exception as exc:
+        logger.warning("批次 yf.download 失敗，改走逐檔補抓：%s", exc)
+
+    # 對缺漏或明顯落後的關鍵標的（特別是 0050.TW）做單檔重試
+    max_seen = max((s.index[-1] for s in close_map.values() if len(s) > 0), default=None)
+    for ticker in unique_tickers:
+        s = close_map.get(ticker)
+        need_retry = s is None or len(s) < 220
+        if not need_retry and max_seen is not None and (max_seen - s.index[-1]).days >= 2:
+            need_retry = ticker == "0050.TW"
+        if need_retry:
+            try:
+                retry_s = _download_single_close(ticker, period="3y")
+                if len(retry_s) > (0 if s is None else len(s)):
+                    close_map[ticker] = retry_s
+            except Exception as exc:
+                logger.warning("單檔補抓 %s 失敗：%s", ticker, exc)
+
     return close_map
 
 
@@ -178,10 +214,15 @@ def analyze_close_series(
 
         today, yesterday, day_before = calc.iloc[-1], calc.iloc[-2], calc.iloc[-3]
         close_val, ma20_val, ma50_val, ma200_val = (
-            float(today["close"]), float(today["MA20"]), float(today["MA50"]), float(today["MA200"])
+            float(today["close"]),
+            float(today["MA20"]),
+            float(today["MA50"]),
+            float(today["MA200"]),
         )
         prev_close, prev_ma20, prev_ma50 = (
-            float(yesterday["close"]), float(yesterday["MA20"]), float(yesterday["MA50"])
+            float(yesterday["close"]),
+            float(yesterday["MA20"]),
+            float(yesterday["MA50"]),
         )
         prev2_close, prev2_ma50 = float(day_before["close"]), float(day_before["MA50"])
 
@@ -189,8 +230,14 @@ def analyze_close_series(
             raise ValueError("均線出現非正值，無法計算")
 
         latest_date = pd.Timestamp(calc.index[-1]).date()
-        data_age_days = (taipei_today() - latest_date).days
-        data_is_stale = data_age_days > 4
+        today_date = taipei_today()
+        data_age_days = (today_date - latest_date).days
+        bus_days_lag = (
+            int(np.busday_count(latest_date.isoformat(), today_date.isoformat()))
+            if latest_date < today_date
+            else 0
+        )
+        data_is_stale = bus_days_lag > 2
 
         entry_today = bool(cond_entry.iloc[-1])
         entry_yesterday = bool(cond_entry.iloc[-2])
@@ -230,6 +277,7 @@ def analyze_close_series(
         return {
             "日期": latest_date.strftime("%Y-%m-%d"),
             "資料距今天數": data_age_days,
+            "工作日落後": bus_days_lag,
             "資料過期": data_is_stale,
             "狀態總覽": status,
             "還原收盤": round(close_val, 2),
@@ -241,7 +289,11 @@ def analyze_close_series(
             "MA50": round(ma50_val, 2),
             "MA200": round(ma200_val, 2),
             "MA20趨勢": "上升 📈" if ma20_val > prev_ma20 else "下彎/持平 📉",
-            "離場訊號": "🚨 新確認離場" if is_new_exit else ("🔴 連續兩日跌破" if exit_conf else ("🟠 單日跌破警戒" if exit_warn else "—")),
+            "離場訊號": (
+                "🚨 新確認離場"
+                if is_new_exit
+                else ("🔴 連續兩日跌破" if exit_conf else ("🟠 單日跌破警戒" if exit_warn else "—"))
+            ),
             "_is_entry": bool(entry_today),
             "_is_actionable": bool(entry_today and (not is_overextended) and (not data_is_stale)),
             "_is_overextended": bool(is_overextended),
@@ -251,6 +303,8 @@ def analyze_close_series(
     except Exception as exc:
         logger.exception("股票 %s 分析失敗：%s", ticker, exc)
         return {"_error": f"{ticker}: {exc}"}
+
+
 @st.cache_data(ttl=6 * 60 * 60, show_spinner=False)
 def get_stock_name_map():
     """取得全體 TWSE 上市公司 {代號: 公司簡稱} 對照字典。"""
