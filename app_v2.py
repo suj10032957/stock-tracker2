@@ -2,6 +2,7 @@ import logging
 import math
 import pandas as pd
 import streamlit as st
+from strategy2_monitor import render_strategy2_tab
 
 from strategy_core import (
     analyze_close_series,
