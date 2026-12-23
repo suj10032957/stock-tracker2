@@ -2,8 +2,8 @@ import logging
 import math
 import pandas as pd
 import streamlit as st
-from strategy2_monitor import render_strategy2_tab
 
+from strategy2_monitor import render_strategy2_tab
 from strategy_core import (
     analyze_close_series,
     download_batch_closes,
@@ -113,14 +113,16 @@ tab1, tab2, tab3 = st.tabs(
     [
         "📊 策略一：日線長均線順勢（前 10 大產業龍頭）",
         "💼 我的持倉監控（執行面板）",
-        "➕ 策略二：新策略預留分頁",
+        "📊 策略二：五大產業短均線監測",
     ]
 )
 
 top3_list, top10_industries, scan_error, batch_closes = pd.DataFrame(), list(), None, {}
+name_map = {}
 
 try:
     with st.spinner("正在高速掃描上市公司產業龍頭與批次歷史行情..."):
+        name_map = get_stock_name_map()
         top3_list, top10_industries = get_top10_industries_top3_stocks()
         all_tickers = ["0050.TW"] + [f"{c}.TW" for c in top3_list["公司代號"]]
         h_codes = st.session_state["holdings_df"]["代號"].dropna().astype(str).str.strip().tolist()
@@ -167,7 +169,8 @@ with tab1:
             market_status = "大盤警戒，暫停新增部位"
             st.warning("🟠 0050 未符合大盤多頭濾網：僅供觀察，不列入可新增部位清單。")
     else:
-        st.error(f"0050 分析失敗：{mkt.get('_error', '未知錯誤')}。大盤濾網不放行。")
+        err_msg = mkt.get("_error", "未知錯誤") if isinstance(mkt, dict) else "未知錯誤"
+        st.error(f"0050 分析失敗：{err_msg}。大盤濾網不放行。")
 
     st.divider()
     st.subheader("2️⃣ 台股前 10 大產業 × 各產業權值前 3 大")
@@ -192,7 +195,8 @@ with tab1:
                 data["預估投入(元)"] = int(sug_shares * cp_val)
                 results.append({"產業別": row["產業別"], "代號": row["公司代號"], "名稱": row["公司簡稱"], "估算市值(億元)": round(row["估算市值(億元)"], 1), **data})
             else:
-                failures.append(data.get("_error", f'{row["公司代號"]}: 無資料'))
+                err_msg = data.get("_error", f'{row["公司代號"]}: 無資料') if isinstance(data, dict) else f'{row["公司代號"]}: 無資料'
+                failures.append(err_msg)
 
         result_df = pd.DataFrame(results)
         if not result_df.empty:
@@ -233,7 +237,8 @@ with tab2:
     if scan_error:
         st.warning(f"批次掃描曾發生異常（{scan_error}），目前持倉表將改採單檔補抓，請留意資料日期是否為最新。")
 
-    name_map = get_stock_name_map()
+    if not name_map:
+        name_map = get_stock_name_map()
 
     st.markdown("##### 1️⃣ 新增或更新持倉")
     c_in1, c_in2, c_in3, c_in4 = st.columns([1.2, 1.5, 1.2, 1.3])
@@ -278,7 +283,7 @@ with tab2:
             tk = f"{code}.TW"
             s = batch_closes[tk] if tk in batch_closes else download_batch_closes([tk]).get(tk)
             ana = analyze_close_series(tk, s, max_bias_pct, core_tp_mode, fixed_tp_pct, dynamic_r_mult)
-            if "_error" in ana or ep <= 0:
+            if not ana or "_error" in ana or ep <= 0:
                 continue
             cp, ma50_v = ana["還原收盤"], ana["MA50"]
             pnl = (cp - ep) / ep * 100.0
@@ -361,8 +366,10 @@ with tab2:
                 st.rerun()
 
 with tab3:
+    if not name_map:
+        name_map = get_stock_name_map()
     render_strategy2_tab(
-        name_map=get_stock_name_map(),
+        name_map=name_map,
         max_bias_pct=max_bias_pct,
         total_capital=total_capital,
         per_slot_budget=per_slot_budget,
